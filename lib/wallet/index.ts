@@ -30,6 +30,15 @@ export type {
   WalletProviderRegistry,
 } from "./provider-types";
 
+// Provider adapter (capability isolation)
+export {
+  discoverFreighterProvider,
+  validateProviderSnapshot,
+  callProviderMethod,
+  deepFreezeSnapshot,
+} from "./provider-adapter";
+export type { ProviderCapabilitySnapshot, ProviderValidationResult } from "./provider-adapter";
+
 // Freighter provider
 export { FreighterProvider } from "./providers/freighter-provider";
 
