@@ -70,6 +70,11 @@ const navigationItems = [
     description: "Monitor recent background job executions and their outcomes",
   },
   {
+    name: "Job Operations",
+    href: "/settings/operations",
+    description: "Review export and maintenance job progress, retry, and cancellation",
+  },
+  {
     name: "Feature Rollout Status",
     href: "/settings/feature-rollout",
     description: "View feature rollout phases, cohort membership, and health gates",
