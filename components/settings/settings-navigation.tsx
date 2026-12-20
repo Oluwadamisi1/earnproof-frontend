@@ -48,6 +48,8 @@ const navigationItems = [
     name: "Security Notifications",
     href: "/settings/notifications",
     description: "Inspect tenant-scoped security notices and incident acknowledgements",
+  },
+  {
     name: "Schema Import",
     href: "/settings/schemas",
     description: "Validate schema metadata and policy mappings before importing them into your organization",
@@ -71,6 +73,11 @@ const navigationItems = [
     name: "Job Operations",
     href: "/settings/operations",
     description: "Review export and maintenance job progress, retry, and cancellation",
+  },
+  {
+    name: "Feature Rollout Status",
+    href: "/settings/feature-rollout",
+    description: "View feature rollout phases, cohort membership, and health gates",
   },
 ];
 

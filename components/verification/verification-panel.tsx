@@ -1,10 +1,16 @@
 import type { ReactNode } from "react";
 import { ArtifactExport } from "@/components/proofs/artifact-export";
+import { ProofActivationEvidence } from "@/components/proofs/proof-activation-evidence";
 import { Timestamp } from "@/components/common/timestamp";
 import { PrintableProofSummary } from "@/components/verification/printable-proof-summary";
 import { ProvenianceChainDisplay } from "@/components/verification/provenance-chain-display";
+import { HashAlgorithmWarning } from "@/components/verification/hash-algorithm-warning";
 import { appConfig } from "@/config/app";
 import { buildCredentialExport, buildVerificationLinkExport } from "@/lib/credentials/export";
+import {
+  parseActivationEvidence,
+  type ProofActivationAcknowledgementEvidence,
+} from "@/lib/proofs/activation-acknowledgement";
 import { hasProvenance } from "@/lib/proofs/provenance-chain";
 import {
   defineMessages,
@@ -66,6 +72,7 @@ export type VerifyProofResponse = {
     expiresAt: string;
     revokedAt: string | null;
   };
+  activationEvidence?: ProofActivationAcknowledgementEvidence | null;
 };
 
 export const statusStyles: Record<VerifyProofResponse["status"], string> = {
@@ -90,6 +97,15 @@ export function VerificationPanel({ result }: { result: VerifyProofResponse | nu
     return null;
   }
 
+  const parsedActivationEvidence = result.activationEvidence
+    ? parseActivationEvidence(result.activationEvidence)
+    : null;
+  const activationEvidence =
+    parsedActivationEvidence &&
+    (!result.proof || parsedActivationEvidence.proofId === result.proof.id)
+      ? parsedActivationEvidence
+      : null;
+
   return (
     <div className="rounded-lg border border-white/10 bg-white/[0.04] p-5 print:border-none print:bg-transparent print:p-0">
       {/* Interactive on-screen presentation, including the full (untruncated)
@@ -103,6 +119,18 @@ export function VerificationPanel({ result }: { result: VerifyProofResponse | nu
         >
           {result.status}
         </div>
+
+        {/* Hash algorithm lifecycle warnings (#397).
+            Shown for non-stable algorithms (pending, deprecated, unsupported).
+            Never changes the proof status or verification result. */}
+        {result.credential && (
+          <div className="mt-4">
+            <HashAlgorithmWarning
+              credentialHash={result.credential.proof.credentialHash}
+              signature={result.credential.proof.signature}
+            />
+          </div>
+        )}
 
         {result.credential && result.proof ? (
           <>
@@ -156,6 +184,16 @@ export function VerificationPanel({ result }: { result: VerifyProofResponse | nu
                 title="Export verification link"
               />
             </div>
+
+            {/* Activation acknowledgement evidence when present (never overrides authoritative status) */}
+            {activationEvidence && (
+              <div className="mt-6 border-t border-white/10 pt-6">
+                <ProofActivationEvidence
+                  evidence={activationEvidence}
+                  authoritativeStatus={result.status}
+                />
+              </div>
+            )}
 
             {/* Provenance chain display when available */}
             {hasProvenance(result) && result.provenance && (
