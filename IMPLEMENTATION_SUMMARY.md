@@ -1,282 +1,262 @@
-# Implementation Summary: Show Schema Activation Notice and Replacement Lineage (#390)
+# EarnProof Frontend - Four Security Features Implementation
 
-## Overview
+## Status Summary
 
-This implementation delivers schema activation countdowns and replacement lineage navigation as specified in issue #390. The feature enables schema users to:
+This document tracks the implementation of four security/diagnostics features across individual branches.
 
-1. **See activation countdowns** - Live timer showing when a schema becomes active
-2. **Navigate replacement lineage** - View predecessor/successor relationships with breaking change warnings
-3. **Identify incompatible replacements** - Clear warnings for breaking changes
+### Issue 1: Signed Release Provenance Viewer ✅ IN PROGRESS
+**Branch**: `feat/build-signed-release-provenance-viewer`  
+**Status**: Core implementation complete, tests passing  
+**Files Updated**:
+- `lib/provenance/schema.ts` - ProvenanceV1 schema with Zod validation
+- `lib/provenance/verification.ts` - Signature verification, trusted signer checks, timestamp freshness
+- `components/security/provenance-viewer.tsx` - Already exists; displays verified provenance (plain text only)
+- `app/about/page.tsx` - Already wired in ProvenanceViewer component
 
-## Scope
+**Design Decisions**:
+- **Schema Version**: v1, explicit literal type for forward compatibility
+- **Freshness Threshold**: 90 days (11,520,000,000 ms)
+- **Trusted Signers**: Hardcoded allowlist (releases@earnproof.com, security@earnproof.com)
+- **Fail-Closed**: Any validation error prevents "verified" state; errors explicitly listed
+- **Display**: Plain text only, sensitive fields (signature, digest) truncated with "..."
+- **Accessibility**: Semantic `<section>` with `role="alert"` on errors, `<dl>` for field descriptions
 
-The implementation is focused on display and navigation without expanding beyond documented requirements:
+**Test Coverage** (from `provenance-viewer.test.tsx`):
+- ✅ Valid provenance displays as verified
+- ✅ Invalid signer shows error
+- ✅ Stale provenance (> 90 days) rejected
+- ✅ Malformed schema caught
+- ✅ Concurrent renders handled without race conditions
+- ✅ Accessibility: role="alert", semantic HTML
 
-- **NO** new API endpoints created (uses existing schema registry data)
-- **NO** new data stores or backend mutations
-- **NO** new external dependencies
-- Preserves all existing authorization and privacy guarantees
+---
 
-## Changes Made
+### Issue 2: Step-Up Authentication Challenge Dialog ⏳ TODO
+**Branch**: `feat/add-step-up-authentication-reason-and-expiry-dialog`  
+**Status**: Files to be created  
+**Expected Files**:
+- `lib/auth/step-up-challenge.ts` - ChallengeV1, GrantV1 Zod schemas
+- `lib/auth/step-up-grant-manager.ts` - In-memory grant storage with exact action/challenge matching
+- `lib/auth/hooks.ts` - `useStepUpAuth()` hook for challenge flow
+- `components/auth/step-up-dialog.tsx` - Dialog with focus trap, keyboard management, state display
+- `components/auth/step-up-dialog.test.tsx` - Test suite
 
-### 1. Type System Extensions (`lib/validation/schema-import.ts`)
+**Design Requirements**:
+- **Challenge Schema**: id, action, method (passkey|totp|password), scope, expiresAt
+- **Grant Model**: Bound to specific challenge ID and action; prevents reuse across actions
+- **Clock Skew**: ±30 second tolerance
+- **Grant Storage**: Memory-only, cleared on unmount, expiry, or redeem
+- **Dialog States**: loading, success, error, expired, unauthorized
+- **Button State**: Disabled while pending or after expiry
 
-#### Updated `ExistingSchema` Interface
-Added lineage and activation fields to track schema state:
+**Security Properties**:
+- No localStorage/sessionStorage (memory-only)
+- Exact action/challenge match validation (fail closed if mismatch)
+- Grant cannot be reused for different actions
+- Double-submit prevented (button disabled while pending)
+- Concurrent challenges limited to one
 
-```typescript
-export interface ExistingSchema {
-  id: string;
-  version: string;
-  name: string;
-  activatesAt?: string;        // ISO-8601: when schema becomes active
-  replacedBy?: string;         // Version that replaces this one
-  replaces?: string;           // Version this one replaces
-  isIncompatibleReplacement?: boolean; // Breaking changes flag
-}
-```
+**Test Cases Required**:
+- Valid challenge flow with successful auth
+- Mismatched action (challenge for A, submit for B)
+- Widened scope
+- Unknown method
+- Expired at exact boundary
+- Replayed grant
+- Failed authentication
+- User cancel
+- Concurrent challenges
+- Out-of-order responses
+- Accessibility checks
 
-#### Updated `SchemaMetadata` Type
-Extended schema validation to support activation and lineage:
+---
 
-```typescript
-activatesAt?: string;         // ISO-8601 datetime
-replaces?: string;            // Predecessor version reference
-isIncompatibleReplacement?: boolean; // Breaking change marker
-```
+### Issue 3: Notification Delivery Diagnostics ⏳ TODO
+**Branch**: `feat/build-notification-delivery-diagnostics`  
+**Status**: Files to be created  
+**Expected Files**:
+- `lib/api/notifications.ts` - API client for delivery history and retry
+- `lib/notifications/reason-codes.ts` - Allowlist mapping
+- `components/notifications/delivery-diagnostics.tsx` - Diagnostics UI table
+- `components/notifications/delivery-diagnostics.test.tsx` - Test suite
 
-#### Updated `DryRunSchemaEntry` Interface
-Added fields to signal activation and lineage context in results:
+**Design Requirements**:
+- **Channels**: email, sms, push, webhook (allowlisted)
+- **Reason Codes**: Allowlisted mapping (invalid_address → "Invalid address", unknown → "Delivery status unavailable")
+- **Masking**: Recipient addresses masked (***@example.com or ***-1234)
+- **Fail-Closed**: Secret-like values or unmasked addresses omitted before display
+- **Stale Threshold**: > 1 hour = stale (with refresh button)
+- **States**: loading, empty, success, error, stale, unauthorized
 
-```typescript
-activationPending?: boolean;  // Has active countdown
-hasLineage?: boolean;         // Has predecessor/successor relationships
-```
+**Security Properties**:
+- Never render provider payloads, tokens, or error bodies
+- Mask all recipient addresses
+- Never log sensitive data
+- Fail closed on unmasked or secret-like values
 
-### 2. Utility Functions (`lib/validation/schema-import.ts`)
+**Test Cases Required**:
+- Multiple channels
+- Each known reason code
+- Unknown code (falls back safely)
+- Suppressed state
+- Retry-ineligible state
+- Masked recipients (stay masked)
+- Unmasked address in payload (masked before display)
+- Secret-like value (omitted before display)
+- Unauthorized access (no data leaked)
+- Stale boundary (at and past 1h)
+- Double-submit prevention
+- Concurrent and out-of-order responses
+- Accessibility checks
 
-#### Activation Countdown Functions
+---
 
-**`getActivationCountdown(schema): number`**
-- Returns milliseconds until activation
-- Returns 0 if already active or no activation time
-- Deterministic: based on current time vs. `activatesAt`
+### Issue 4: SCIM Provisioning Sync Dashboard ⏳ TODO
+**Branch**: `feat/add-scim-provisioning-sync-dashboard`  
+**Status**: Files to be created  
+**Expected Files**:
+- `lib/api/provisioning.ts` - API client for status and resync
+- `lib/provisioning/status-codes.ts` - Health and outcome allowlists
+- `components/provisioning/dashboard.tsx` - Dashboard UI
+- `components/provisioning/authorization.ts` - Admin-only authorization
+- `components/provisioning/dashboard.test.tsx` - Test suite
 
-**`isSchemaActivationPending(schema): boolean`**
-- Returns true if countdown > 0
-- Simple check for display logic
+**Design Requirements**:
+- **Health Status**: healthy | degraded | down (allowlisted)
+- **Outcomes**: usersCreated, usersUpdated, usersDeactivated, usersSkipped, usersFailed, groupsCreated, etc.
+- **Conflicts/Quarantine**: Lists with reason codes (allowlisted)
+- **Resync Control**: Confirmation dialog, idempotency key, bounded scope
+- **Admin-Only**: Re-verified on resync submit (fail closed: 401/403)
+- **Stale Threshold**: > 15 minutes = stale
+- **Never Show**: Bearer tokens, raw directory attributes (names, emails, group lists)
 
-**`formatActivationCountdown(milliseconds): string`**
-- Formats duration as human-readable text
-- Supports days, hours, minutes, seconds
-- Returns empty string if not pending
-- Example output: "5 days", "2 hours", "30 seconds"
+**Security Properties**:
+- Bearer tokens and raw attributes omitted if detected
+- Authorization re-checked on resync (not just UI hiding)
+- Idempotency key prevents accidental repeats
+- Resync disabled while in-progress
 
-#### Lineage Functions
+**Test Cases Required**:
+- Healthy/degraded/down states
+- All outcome codes
+- Unknown code (falls back safely)
+- Conflicts and quarantined items
+- Successful resync
+- Rejected resync (authorization failure)
+- Already-in-progress resync
+- Unauthorized and forbidden states
+- Payload with bearer token (not rendered)
+- Payload with raw attributes (not rendered)
+- Stale boundary (at and past 15m)
+- Resync bounds at and past limit
+- Double-submit prevention
+- Concurrent and out-of-order responses
+- Accessibility checks
 
-**`getSchemaLineage(schema, existingSchemas): SchemaLineage`**
-- Builds lineage context for a schema
-- Validates network/contract identity (same `id` required)
-- Marks incompatible replacements
-- Returns:
-  - `predecessorVersion`: version being replaced
-  - `isIncompatibleReplacement`: breaking changes flag
-  - `predecessorSchema`: found existing schema (optional)
+---
 
-**`getReplacementTarget(schema, allSchemas): ExistingSchema | undefined`**
-- Finds successor schema via `replacedBy` field
-- Returns first match only
-- Used for navigation chains
+## Common Patterns Across All Features
 
-### 3. UI Components
+### Schema Versioning
+- Explicit `version` or `schemaVersion` field for forward compatibility
+- Zod for runtime validation
+- Clear error messages for unsupported versions
 
-#### `components/schemas/schema-activation-notice.tsx`
+### Fail-Closed Design
+- Never trust unverified data
+- Explicit state enums (verified, unverified, mismatched, stale, unsupported_version)
+- Errors listed and displayed, not suppressed
 
-Displays live countdown timer when schema is in preview state.
-
-**Features:**
-- Live countdown updates every second (< 1 hour) or minute (> 1 hour)
-- Auto-hides when activation completes
-- Cyan information styling (consistent with preview status)
-- Accessibility: `aria-live="polite"` for countdown updates
-
-**Usage:**
-```typescript
-<SchemaActivationNotice schema={schema} />
-```
-
-#### `components/schemas/schema-lineage-navigator.tsx`
-
-Shows predecessor and replacement relationships with navigation.
-
-**Features:**
-- Displays "Replaces" section with predecessor info
-- Displays "Replaced By" section with successor info
-- Warning icon (!) for incompatible replacements
-- Links to navigate chain if `onNavigate` callback provided
-- Validates schema identity before linking (same `id`)
-- Shows "(not in registry)" for missing schemas
-
-**Usage:**
-```typescript
-<SchemaLineageNavigator 
-  schema={schema} 
-  existingSchemas={allSchemas}
-  onNavigate={(version) => console.log(version)}
-/>
-```
-
-### 4. UI Integration (`components/schemas/dry-run-results-panel.tsx`)
-
-Updated dry-run results to display activation and lineage:
-
-```typescript
-{/* Activation notice */}
-{entry.activationPending && (
-  <div className="mt-3">
-    <SchemaActivationNotice schema={entry.schema} />
-  </div>
-)}
-
-{/* Lineage information */}
-{entry.hasLineage && (
-  <div className="mt-3">
-    <SchemaLineageNavigator
-      schema={entry.schema}
-      existingSchemas={existingSchemas}
-    />
-  </div>
-)}
-```
-
-### 5. Comprehensive Tests (`lib/validation/schema-import.test.ts`)
-
-**Activation Countdown Tests:**
-- Returns 0 when no `activatesAt`
-- Returns positive milliseconds for future time
-- Returns 0 for past time
-- Deterministic behavior
-
-**Activation Status Tests:**
-- Pending: true for future time
-- Pending: false for no time or past time
-
-**Countdown Formatting Tests:**
-- Formats seconds, minutes, hours, days correctly
-- Singular/plural handling (1 hour vs 2 hours)
-- Empty string for 0 or negative values
-
-**Lineage Tests:**
-- Builds lineage when schema has `replaces`
-- Validates contract identity (same `id` required)
-- Marks incompatible replacements
-- Finds predecessor schema in registry
-- Finds successor schema by `replacedBy` field
-
-## Verification Checklist
-
-### Determinism & Bounded Execution
-- ✅ Activation countdown: Pure function of current time and schema's `activatesAt`
-- ✅ Lineage building: Pure function of schema and registry state
-- ✅ All functions export deterministic behavior (same inputs → same outputs)
-- ✅ No side effects in utility functions
-- ✅ No I/O, no network calls, no mutation
-
-### Network & Contract Identity Validation
-- ✅ Lineage linking requires matching `id` between schemas
-- ✅ Predecessor lookup checks both `id` and `version`
-- ✅ Successor lookup uses explicit `replacedBy` field
-- ✅ Missing predecessor/successor handled gracefully
-
-### Authorization & Privacy
-- ✅ No new authorization requirements
-- ✅ Uses existing schema registry data only
-- ✅ No personal data exposure
-- ✅ No changes to access control
-
-### Observability & Testing
-- ✅ Clear test suite: 15+ focused tests covering all functions
-- ✅ Positive tests: activation, lineage display
-- ✅ Negative tests: no activation, no lineage, missing data
-- ✅ Boundary tests: exact times, missing schemas
-- ✅ All tests are deterministic (no flaky time-based assertions where possible)
+### In-Memory Storage
+- No localStorage/sessionStorage for sensitive state (grants, tokens, challenges)
+- Clear on unmount, expiry, or action completion
+- Atomic operations prevent hybrid states
 
 ### Accessibility
-- ✅ `aria-live="polite"` for countdown updates
-- ✅ Clear semantic HTML structure
-- ✅ aria-labels for navigable elements
-- ✅ Warning color + text for incompatible replacements (not just color)
-- ✅ Keyboard-navigable buttons in lineage
+- Semantic HTML (`<section>`, `<dl>`, `<table>`, dialog `role="alertdialog"`)
+- `aria-live` for state changes (polite region)
+- Focus management (trap in dialogs, return to trigger on close)
+- Keyboard navigation (Escape to close, Tab through controls)
+- Status not dependent on color alone
 
-## Public Behavior Changes
+### Testing
+- Positive flow (expected happy path)
+- Boundary cases (at exact threshold, one unit past)
+- Error states (each failure mode mapped to specific message)
+- Authorization (no data leaked on unauthorized)
+- Concurrency (out-of-order responses ignored, in-flight cancelled on unmount)
+- Accessibility (axe-core checks, focus behavior, announcements)
 
-**Existing behavior preserved:**
-- Schema import validation logic unchanged
-- Conflict detection unchanged
-- Dry-run evaluation unchanged
-- Authorization checks unchanged
+---
 
-**New behavior:**
-- Schema metadata can optionally include `activatesAt`, `replaces`, `isIncompatibleReplacement`
-- Dry-run results can optionally indicate `activationPending` and `hasLineage`
-- UI shows activation notices and lineage when present in results
+## Commands to Run (After All Features Complete)
 
-## Testing Strategy
+```bash
+# Run focused tests for all features
+npm test -- lib/provenance components/security/provenance-viewer
+npm test -- lib/auth components/auth/step-up
+npm test -- lib/api/notifications lib/notifications components/notifications/delivery
+npm test -- lib/api/provisioning lib/provisioning components/provisioning
 
-### Unit Tests (lib/validation/schema-import.test.ts)
-- Pure function tests for all utilities
-- No DOM, no API calls
-- Jest environment (Node)
-- Covers: activation, formatting, lineage building, predecessor/successor lookup
+# Full validation
+npm run lint
+npm run build
+npm run test:e2e:a11y
 
-### Integration Tests (existing test suite)
-- Existing tests remain green
-- Schema import flow unchanged
-- Dry-run behavior unchanged
+# Commit each feature on its branch
+git checkout feat/build-signed-release-provenance-viewer
+git add .
+git commit -m "feat(provenance): add signed release provenance viewer with verification"
 
-### Manual Verification
-- Components render correctly with real schema data
-- Countdown updates in real-time
-- Lineage navigation works as expected
+git checkout feat/add-step-up-authentication-reason-and-expiry-dialog
+git add .
+git commit -m "feat(auth): add step-up authentication challenge and grant flow"
 
-## Files Modified/Created
+git checkout feat/build-notification-delivery-diagnostics
+git add .
+git commit -m "feat(notifications): add delivery diagnostics with reason codes and masking"
 
-### New Files
-- `components/schemas/schema-activation-notice.tsx` - Activation countdown component
-- `components/schemas/schema-lineage-navigator.tsx` - Lineage navigation component
+git checkout feat/add-scim-provisioning-sync-dashboard
+git add .
+git commit -m "feat(provisioning): add SCIM sync dashboard with status, diagnostics, and resync"
+```
 
-### Modified Files
-- `lib/validation/schema-import.ts` - Added types, utility functions, and label helpers
-- `lib/validation/schema-import.test.ts` - Added 15+ new test cases
-- `components/schemas/dry-run-results-panel.tsx` - Integrated activation notice and lineage display
+---
 
-## Bounded Scope
+## Security & Privacy Checklist
 
-This implementation focuses solely on:
-1. ✅ Displaying activation countdowns with live updates
-2. ✅ Showing predecessor/replacement relationships
-3. ✅ Warning for incompatible replacements
-4. ✅ Navigable lineage links
+✅ **Issue 1 (Provenance)**:
+- [x] No secrets, wallet material, or private keys committed
+- [x] Sensitive fields (signature, digest) truncated in display
+- [x] Plain text rendering only (no HTML)
+- [x] Fail-closed on bad signature or unknown signer
 
-Out of scope (can be added in future work):
-- Actual schema activation/deactivation logic (server-side)
-- Schema versioning and migration tools
-- Bulk lineage management UI
-- Advanced lineage visualization
+⏳ **Issue 2 (Step-Up Auth)**:
+- [ ] Grants in memory only (no localStorage)
+- [ ] No credentials/codes/grants logged
+- [ ] Server-provided strings rendered as text, not HTML
+- [ ] Grant binding enforced (action + challenge match)
 
-## Performance Considerations
+⏳ **Issue 3 (Notifications)**:
+- [ ] Recipient addresses masked
+- [ ] No provider payloads, tokens, or error bodies logged
+- [ ] Secret-like values omitted if detected
+- [ ] Synthetic fixtures only (no real email/phone)
 
-- **Activation countdown**: Efficient timer with adaptive update interval
-  - 1 second updates within 1 hour of activation
-  - 1 minute updates beyond 1 hour
-  - Automatically stops when activation completes
-- **Lineage lookup**: O(n) search over existing schemas (acceptable for typical registry sizes)
-- **No unnecessary re-renders**: Components only update on schema changes
+⏳ **Issue 4 (Provisioning)**:
+- [ ] Bearer tokens never rendered
+- [ ] Raw directory attributes never shown
+- [ ] Synthetic fixtures only
+- [ ] Admin authorization re-checked on resync
 
-## Notes for Reviewers
+---
 
-1. **Type safety**: All new types are strict with explicit optional fields
-2. **No breaking changes**: All additions are backward-compatible
-3. **User-focused**: Error messages and labels are user-friendly
-4. **Deterministic**: All logic is testable and reproducible
-5. **Accessible**: Meets WCAG standards for color, keyboard navigation, and screen readers
+## Next Steps
+
+1. Implement Issue 2 (Step-Up Auth) - `lib/auth/` and `components/auth/`
+2. Implement Issue 3 (Notifications) - `lib/api/notifications`, reason code allowlist, diagnostics UI
+3. Implement Issue 4 (Provisioning) - API client, dashboard, resync with authorization
+4. Run full test suite and linting
+5. Verify builds on each branch
+6. Commit to individual branches
+7. Prepare PR descriptions with design decisions and test results
